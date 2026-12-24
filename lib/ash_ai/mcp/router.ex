@@ -19,6 +19,24 @@ if Code.ensure_loaded?(Plug) do
     default — MCP clients don't constrain sampling with the schema, so the
     honest form is smaller and clearer. Pass `strict: true` to restore it.
 
+    For `mcp_live` resources, pass `live_view: {Adapter, request_context}`.
+    The adapter supplies `html(resource)` returning `{:ok, html}`,
+    `connect_domains(resource)` returning allowed origins and
+    `mount(resource, request_context)` returning `{:ok, grant}` or `:error`.
+    Include `:mount_liveview` in explicit tool allowlists. The only argument,
+    `uri`, must match an exposed LiveView resource exactly. Each resource's
+    OAuth scopes are enforced at invocation before the adapter runs. The
+    handoff is returned only in result metadata.
+
+    Tools declaring `oauth scopes: ["files:read", "files:write"]` advertise a single
+    OAuth2 security scheme in discovery. Pass `:oauth_scopes` as a list of
+    verified grants in the router options for each request. Never populate
+    this option from client arguments. The MCP server requires every declared
+    scope before transforming arguments or invoking the action. Missing grants
+    deny scoped calls. An empty scope list requires a verified grant list.
+    Tools without a declaration keep their existing behavior. Direct Ash calls
+    and non-MCP tool execution remain subject to their own authorization.
+
     A `tool_argument_transformer` option may be a three-arity function receiving
     the resolved `%AshAi.Tool{}`, its argument map, and the request's Ash tool
     context. It must return `{:ok, arguments}` or `{:error, message}`. Rejections

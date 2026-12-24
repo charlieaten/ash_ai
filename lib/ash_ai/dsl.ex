@@ -121,6 +121,18 @@ defmodule AshAi.Dsl do
       relationships, e.g. `load: [:title, category: [:name]]`.
       """
     ],
+    oauth: [
+      type: :keyword_list,
+      keys: [
+        scopes: [
+          type: {:list, :string},
+          required: true,
+          doc: "Every listed scope must be granted by the authenticated MCP request."
+        ]
+      ],
+      doc:
+        "OAuth scopes required together for MCP tools/call. The server must supply verified :oauth_scopes in its router options. Omit to retain the existing authorization behavior."
+    ],
     select: [
       type: {:list, :atom},
       doc: """
@@ -192,9 +204,13 @@ defmodule AshAi.Dsl do
       doc:
         "MCP tool annotations: an optional `title` and the hints a client uses to decide whether to ask the person before a call and how to present the tool. The MCP specification treats the hints as untrusted, not as security guarantees. Only what you set is sent, so the client applies its own defaults to the rest."
     ],
+    meta: [
+      type: :any,
+      as: :_meta,
+      doc: "Static MCP tool metadata sent as `_meta`. Use `meta` inside tool blocks."
+    ],
     _meta: [
       type: :any,
-      default: %{},
       doc:
         "Optional metadata map for tool integrations. Supports provider-specific extensions like OpenAI metadata. Keys and values should be strings to comply with JSON-RPC serialization."
     ],
@@ -437,6 +453,21 @@ defmodule AshAi.Dsl do
     args: [:name, :uri]
   }
 
+  @mcp_live %Spark.Dsl.Entity{
+    name: :mcp_live,
+    describe:
+      "A LiveView UI resource served by the shared app-only mount_liveview tool. Requires a live_view adapter on the MCP router.",
+    target: AshAi.McpUiResource,
+    transform: {AshAi.McpUiResource, :live, []},
+    schema:
+      Keyword.delete(@mcp_ui_resource_schema, :html_path) ++
+        [
+          live_view: [type: :atom, required: true],
+          oauth: Keyword.put(@tool_schema[:oauth], :required, true)
+        ],
+    args: [:name, :uri, :live_view]
+  }
+
   @mcp_resource %Spark.Dsl.Entity{
     name: :mcp_resource,
     describe: """
@@ -463,7 +494,8 @@ defmodule AshAi.Dsl do
     name: :mcp_resources,
     entities: [
       @mcp_resource,
-      @mcp_ui_resource
+      @mcp_ui_resource,
+      @mcp_live
     ]
   }
 

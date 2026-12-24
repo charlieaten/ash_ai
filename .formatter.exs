@@ -4,6 +4,7 @@
 
 spark_locals_without_parens = [
   _meta: 1,
+  meta: 1,
   action_parameters: 1,
   aggregatable_fields: 1,
   allow_nil?: 1,
@@ -34,6 +35,8 @@ spark_locals_without_parens = [
   load_strict?: 1,
   mcp_resource: 4,
   mcp_resource: 5,
+  mcp_live: 3,
+  mcp_live: 4,
   mcp_ui_resource: 2,
   mcp_ui_resource: 3,
   mime_type: 1,
@@ -44,6 +47,7 @@ spark_locals_without_parens = [
   read_action: 1,
   resource: 1,
   result_meta: 1,
+  oauth: 1,
   select: 1,
   sortable_fields: 1,
   strategy: 1,

@@ -1175,6 +1175,7 @@ defmodule AshAi.Mcp.Server do
       &Map.put(&1, :otp_app, opts[:otp_app])
     )
     |> AshAi.exposed_mcp_ui_resources()
+    |> Enum.filter(fn res -> is_nil(res.live_view) or not is_nil(opts[:live_view]) end)
   end
 
   # Tools are paged before their schemas are built, so a page only pays for its own entries
@@ -1265,7 +1266,48 @@ defmodule AshAi.Mcp.Server do
       &Map.put(&1, :otp_app, opts[:otp_app])
     )
     |> tools()
+    |> add_mount_tool(opts)
     |> Enum.sort_by(&to_string(&1.name))
+  end
+
+  defp add_mount_tool(tools, opts) do
+    allowed = opts[:tools]
+
+    if opts[:live_view] &&
+         (allowed in [nil, true] or (is_list(allowed) and :mount_liveview in allowed)) do
+      views = Enum.filter(mcp_ui_resources(opts), & &1.live_view)
+      by_uri = Map.new(views, &{&1.uri, &1})
+
+      cond do
+        views == [] ->
+          tools
+
+        map_size(by_uri) != length(views) ->
+          raise ArgumentError, "Duplicate MCP LiveView URI"
+
+        Enum.any?(tools, &(to_string(&1.name) == "mount_liveview")) ->
+          raise ArgumentError, "MCP mount_liveview tool name collision"
+
+        true ->
+          [%{name: :mount_liveview, views: by_uri} | tools]
+      end
+    else
+      tools
+    end
+  end
+
+  defp tool_definition(%{name: :mount_liveview, views: views}, _opts) do
+    %{
+      "name" => "mount_liveview",
+      "description" => "Start a LiveView session using the requested resource's OAuth scopes.",
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{"uri" => %{"type" => "string", "enum" => Enum.sort(Map.keys(views))}},
+        "required" => ["uri"],
+        "additionalProperties" => false
+      },
+      "_meta" => %{"ui" => %{"visibility" => ["app"]}}
+    }
   end
 
   defp tool_definition(%Tool{} = tool, opts) do
@@ -1309,8 +1351,22 @@ defmodule AshAi.Mcp.Server do
       |> maybe_put("annotations", tool_annotations(tool))
       |> maybe_put("outputSchema", AshAi.Tool.OutputSchema.for_tool(tool))
 
-    if Tool.has_meta?(tool) do
-      Map.put(result, "_meta", tool._meta)
+    result = if Tool.has_meta?(tool), do: Map.put(result, "_meta", tool._meta), else: result
+
+    with_oauth(result, tool.oauth)
+  end
+
+  defp with_oauth(result, oauth) do
+    if oauth do
+      schemes = [%{"type" => "oauth2", "scopes" => oauth[:scopes]}]
+
+      result
+      |> Map.put("securitySchemes", schemes)
+      |> Map.update(
+        "_meta",
+        %{"securitySchemes" => schemes},
+        &Map.put(&1, "securitySchemes", schemes)
+      )
     else
       result
     end
@@ -1382,13 +1438,36 @@ defmodule AshAi.Mcp.Server do
 
   defp run_tool_call(nil, _tool_args, _context, _opts, _call_opts), do: {:error, :tool_not_found}
 
-  defp run_tool_call(%Tool{} = tool, tool_args, context, opts, call_opts) do
-    case transform_tool_arguments(tool, tool_args, context, opts) do
-      {:ok, transformed_args} ->
-        execute_resolved_tool(tool, transformed_args, context, call_opts)
+  defp run_tool_call(%{name: :mount_liveview, views: views}, args, _, opts, _) do
+    {adapter, request} = Keyword.fetch!(opts, :live_view)
 
-      {:error, error_text} ->
-        {:ok, tool_error_result(error_text)}
+    with %{"uri" => uri} when map_size(args) == 1 and is_binary(uri) <- args,
+         {:ok, resource} <- Map.fetch(views, uri),
+         :ok <- authorize_scopes(Keyword.fetch!(resource.oauth, :scopes), opts[:oauth_scopes]),
+         {:ok, grant} <- adapter.mount(resource, request) do
+      {:ok, %{"content" => [], "_meta" => %{"live_view" => grant}}}
+    else
+      {:error, message} when is_binary(message) -> {:ok, tool_error_result(message)}
+      _ -> {:ok, tool_error_result("Invalid or unauthorized LiveView resource.")}
+    end
+  end
+
+  defp run_tool_call(%Tool{} = tool, tool_args, context, opts, call_opts) do
+    with :ok <- authorize_scopes(tool.oauth[:scopes], opts[:oauth_scopes]),
+         {:ok, transformed_args} <- transform_tool_arguments(tool, tool_args, context, opts) do
+      execute_resolved_tool(tool, transformed_args, context, call_opts)
+    else
+      {:error, error_text} -> {:ok, tool_error_result(error_text)}
+    end
+  end
+
+  defp authorize_scopes(nil, _grants), do: :ok
+
+  defp authorize_scopes(required, grants) do
+    if is_list(grants) and Enum.all?(required, &(&1 in grants)) do
+      :ok
+    else
+      {:error, "Insufficient OAuth scope."}
     end
   end
 
@@ -1545,7 +1624,7 @@ defmodule AshAi.Mcp.Server do
   defp templated?(_resource), do: false
 
   defp read_mcp_resource(%AshAi.McpUiResource{} = resource, uri, _variables, _params, opts) do
-    with {:ok, html} <- read_mcp_ui_html(resource) do
+    with {:ok, html} <- read_mcp_ui_html(resource, opts) do
       ui_meta = build_ui_meta(resource, opts)
 
       content =
@@ -1602,6 +1681,13 @@ defmodule AshAi.Mcp.Server do
           else: {:error, AshAi.Tool.Errors.format(error)}
     end
   end
+
+  defp read_mcp_ui_html(%{live_view: view} = resource, opts) when not is_nil(view) do
+    {adapter, _} = Keyword.fetch!(opts, :live_view)
+    adapter.html(resource)
+  end
+
+  defp read_mcp_ui_html(resource, _opts), do: read_mcp_ui_html(resource)
 
   defp read_mcp_ui_html(%AshAi.McpUiResource{html: {module, function, args}}) do
     case apply(module, function, args) do
@@ -1674,6 +1760,15 @@ defmodule AshAi.Mcp.Server do
       case resource.csp do
         list when is_list(list) -> keyword_to_camel_case_map(list)
         _ -> %{}
+      end
+
+    csp =
+      if resource.live_view do
+        {adapter, _} = Keyword.fetch!(opts, :live_view)
+        origins = adapter.connect_domains(resource)
+        Map.update(csp, "connectDomains", origins, &Enum.uniq(&1 ++ origins))
+      else
+        csp
       end
 
     domain = resolve_domain(resource.domain, opts)
@@ -1774,6 +1869,7 @@ defmodule AshAi.Mcp.Server do
       &Map.put(&1, :otp_app, opts[:otp_app])
     )
     |> tools()
+    |> add_mount_tool(opts)
     |> Enum.find(&(to_string(&1.name) == tool_name))
   end
 

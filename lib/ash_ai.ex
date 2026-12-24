@@ -29,6 +29,7 @@ defmodule AshAi do
       :action,
       :load,
       :select,
+      :oauth,
       :async,
       :domain,
       :identity,
@@ -38,12 +39,12 @@ defmodule AshAi do
       :title,
       :action_parameters,
       :arguments,
-      :_meta,
       :ui,
       :result_meta,
       :filterable_fields,
       :sortable_fields,
       :aggregatable_fields,
+      _meta: %{},
       annotations: [],
       full_filter_schema?: false,
       compact_field_list?: false,
@@ -356,6 +357,8 @@ defmodule AshAi do
     @type t :: %__MODULE__{
             name: atom(),
             uri: String.t(),
+            live_view: module() | nil,
+            oauth: keyword() | nil,
             html_path: String.t() | nil,
             html: mfa() | nil,
             title: String.t() | nil,
@@ -369,6 +372,8 @@ defmodule AshAi do
     defstruct [
       :name,
       :uri,
+      :live_view,
+      :oauth,
       :html_path,
       :html,
       :title,
@@ -379,6 +384,11 @@ defmodule AshAi do
       :prefers_border,
       __spark_metadata__: nil
     ]
+
+    @doc false
+    def live(%{uri: "ui://" <> _} = resource), do: {:ok, resource}
+
+    def live(_), do: {:error, "mcp_live requires a ui:// URI"}
 
     @doc "Returns the fixed MIME type for MCP App UI resources."
     def mime_type, do: @mime_type
